@@ -1,0 +1,7 @@
+fedot==0.7.5
+joblib==1.5.2
+matplotlib==3.10.8
+numpy==2.4.0
+pandas==2.3.3
+scipy==1.16.3
+tweepy==4.16.0
