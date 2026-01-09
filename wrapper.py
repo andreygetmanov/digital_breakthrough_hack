@@ -28,14 +28,89 @@ ROOT_PATH_DATA = os.path.join(os.getcwd(), 'data')
 
 
 class FedotWrapper:
+    """
+    Wrapper class for FEDOT-based time series forecasting with quantile and correlation-based approaches.
+    
+        This class provides a comprehensive interface for training and evaluating time series forecasting
+        models using the FEDOT framework. It supports both meta-forecasting (without exogenous variables)
+        and exogenous forecasting (with additional external variables). The class handles data loading,
+        pipeline construction, model training with fine-tuning, prediction generation, and result
+        visualization. It implements two selection strategies for choosing appropriate forecasting
+        pipelines: quantile-based matching and correlation-based matching.
+    
+        Attributes:
+            approach: The forecasting methodology used, either 'quantile' or 'correlation' for selecting
+                appropriate reference time series.
+            train_ts: A pandas DataFrame containing the training time series data loaded from the training
+                data source.
+            path_to_models_params: The file system path to the directory containing pipeline and model
+                parameter configurations.
+    
+        Methods:
+            - __init__
+            - get_quantiles_vector_for_ts
+            - _get_horizons_to_predict
+            - get_nearest_ts_quantile_name
+            - _cut_train_from_test
+            - get_ts_name_with_most_correlation
+            - predict_train
+            - predict
+            - eval_file
+            - make_meta_forecast
+            - make_exog_forecast
+            - _complete_column_with_preds
+            - _get_test_number
+            - _get_pipeline
+            - _save_result
+            - _visualize_preds
+            - return_exog_pipeline
+            - is_exogenous_df
+            - return_exogenous_df
+    """
+
     def __init__(self):
+        """
+        Initialize the forecasting model wrapper for time series prediction evaluation.
+        
+        This constructor sets up the quantile-based forecasting approach and prepares
+        the necessary data and configuration paths for model evaluation and metric computation
+        across multiple time series datasets.
+        
+        Args:
+            None
+        
+        Attributes:
+            approach (str): The forecasting methodology, set to 'quantile' for quantile-based 
+                predictions that enable probabilistic forecasting and weighted error metrics.
+            train_ts (pd.DataFrame): Training time series data loaded from 'Train.xlsx' in the 
+                data directory, used as reference for model evaluation and metric calculation.
+            path_to_models_params (str): File system path to the directory containing pipeline 
+                and model parameter configurations for standardized model integration.
+        
+        Returns:
+            None
+        """
         self.approach = 'quantile'
         self.train_ts = pd.read_excel(os.path.join(ROOT_PATH_DATA, 'Train.xlsx'))
         self.path_to_models_params = os.path.join(os.getcwd(), 'pipelines')
 
     @staticmethod
     def get_quantiles_vector_for_ts(time_series: np.ndarray) -> np.ndarray:
-        """ Get quantile vector describing current ts """
+        """
+        Extract quantile-based features from a time series to create a compact statistical representation.
+        
+        This method divides the time series into equal segments and computes multiple quantiles
+        across each segment, generating a feature vector that captures the distribution characteristics
+        of the data. This statistical summary enables efficient comparison and evaluation of time series
+        patterns without requiring the full raw data.
+        
+        Args:
+            time_series (np.ndarray): Input time series data as a 1D numpy array.
+        
+        Returns:
+            np.ndarray: A 1D array of quantile values (length = 18) containing the 0.25, 0.5, and 0.75
+                        quantiles computed for each of the 6 segments of the input time series.
+        """
         quantiles_vector = []
         windows_num = 6
         ts_parts = np.array_split(time_series, windows_num)
@@ -47,7 +122,23 @@ class FedotWrapper:
 
     @staticmethod
     def _get_horizons_to_predict(df: Union[pd.DataFrame, pd.Series]):
-        """ How far ahead to predict """
+        """
+        Determine the forecast horizon for each column by counting 'Forecast' labels.
+        
+        This method analyzes the input dataframe to identify how many forecast steps
+        are designated for each column, which is essential for validating and structuring
+        multi-series predictions. It counts occurrences of 'Forecast' markers that indicate
+        the prediction range for each time series.
+        
+        Args:
+            df (Union[pd.DataFrame, pd.Series]): Input dataframe or series containing columns
+                with 'Forecast' labels marking the prediction horizon.
+        
+        Returns:
+            dict: A dictionary mapping column names to their respective forecast counts,
+                where the value represents the number of steps ahead designated for prediction
+                in each column. Columns with no 'Forecast' labels are assigned a count of 0.
+        """
         forecast_count = {}
         for column in df.columns:
             if type(column) == str and "Unnamed" in column:
@@ -62,7 +153,19 @@ class FedotWrapper:
         return forecast_count
 
     def get_nearest_ts_quantile_name(self, ts: np.ndarray):
-        """ Get name of column which consist train ts nearest to current by cosine dist """
+        """
+        Find the training time series with the most similar quantile distribution to the current series.
+        
+        Compares quantile vectors across all training time series using cosine distance to identify
+        the training series with the closest statistical distribution. This enables selection of
+        relevant reference series for multi-series forecasting evaluation and model assessment.
+        
+        Args:
+            ts (np.ndarray): Input time series array to match against training data.
+        
+        Returns:
+            str: Column name of the training time series with minimum cosine distance to the input series.
+        """
         distances = []
         time_series = self._cut_train_from_test(time_series=ts)
         cur_vector = self.get_quantiles_vector_for_ts(time_series)
@@ -80,7 +183,19 @@ class FedotWrapper:
         return nearest_ts_quantile_name
 
     def _cut_train_from_test(self, time_series: np.ndarray):
-        """ Cut out 'Forecast' elements from test data """
+        """
+        Remove the forecast horizon from test data to align it with the training period.
+        
+        This method trims the test time series by removing the number of future steps
+        that the model is configured to predict, ensuring the test data matches the
+        historical period used for model training and evaluation.
+        
+        Args:
+            time_series (np.ndarray): The test time series data to be trimmed.
+        
+        Returns:
+            np.ndarray: The trimmed time series with forecast horizon elements removed.
+        """
         horizont = self._get_horizons_to_predict(df=pd.DataFrame(time_series))[0]
         if horizont == 0:
             return time_series
@@ -88,7 +203,21 @@ class FedotWrapper:
         return time_series
 
     def get_ts_name_with_most_correlation(self, time_series: np.ndarray) -> Tuple[str, pd.Series]:
-        """ Get name of ts which has the biggest correlation with specified ts"""
+        """
+        Identify the most correlated time series from the training dataset to support multi-series forecasting analysis.
+        
+        This method finds the training time series that exhibits the strongest correlation with a given input series,
+        enabling better feature selection and model validation across related time series. The correlation analysis
+        helps identify which historical patterns are most relevant for prediction tasks.
+        
+        Args:
+            time_series (np.ndarray): The input time series to compare against training data.
+        
+        Returns:
+            Tuple[str, pd.Series]: A tuple containing:
+                - str: The name/column identifier of the training time series with maximum correlation
+                - pd.Series: The corresponding time series values with highest correlation coefficient
+        """
         horizont = self._get_horizons_to_predict(df=pd.DataFrame(time_series))
         cur_ts_len = len(time_series) - horizont[0]
         if self.train_ts.shape[0] > cur_ts_len:
@@ -114,7 +243,21 @@ class FedotWrapper:
 
     @staticmethod
     def _get_horizons_to_predict(df: Union[pd.DataFrame, pd.Series]) -> Dict[int, int]:
-        """ How far ahead to predict """
+        """
+        Determine the forecast horizon for each column by counting 'Forecast' labels.
+        
+        This method analyzes the input dataframe to identify how many forecast steps
+        are required for each time series column, enabling proper evaluation of 
+        multi-series predictions across varying forecast horizons.
+        
+        Args:
+            df (Union[pd.DataFrame, pd.Series]): Input dataframe or series containing
+                columns with 'Forecast' labels indicating forecast steps.
+        
+        Returns:
+            Dict[int, int]: Dictionary mapping column names to their respective forecast
+                horizon counts (number of 'Forecast' occurrences per column).
+        """
         forecast_count = {}
         for column in df.columns:
             value_column = df[column].value_counts()
@@ -126,6 +269,24 @@ class FedotWrapper:
         return forecast_count
 
     def predict_train(self):
+        """
+        Evaluates forecasting model performance across multiple time series using weighted error metrics.
+        
+        This method processes each time series in the training dataset by selecting an appropriate
+        reference series (based on quantile or correlation approach), training and fine-tuning a
+        forecasting pipeline, generating predictions, and computing standardized evaluation metrics.
+        The weighted error calculations enable fair performance comparison across series with different
+        variance characteristics, supporting comprehensive model validation in multi-series scenarios.
+        
+        Args:
+            self: The instance of the FedotWrapper class containing training data and configuration
+                parameters (train_ts, approach, etc.).
+        
+        Returns:
+            None. The method persists computed metrics (MAPE and WMSFE scores) to a JSON file
+            named 'metrics_{approach}_with_tune_{iterations}.json' and generates visualizations
+            for each time series prediction.
+        """
         all_features = []
         all_target = []
         all_forecast = []
@@ -195,11 +356,46 @@ class FedotWrapper:
             json.dump(metrics, fp)
 
     def predict(self, root_data_path: str):
+        """
+        Generates predictions for all time series files in a directory using parallel processing.
+        
+        This method evaluates multiple time series datasets by applying the trained forecasting model
+        to each file in the specified directory concurrently. Parallel execution with 4 jobs enables
+        efficient batch prediction across large collections of time series data, which is essential
+        for comprehensive model validation and performance assessment across diverse forecasting scenarios.
+        
+        Args:
+            root_data_path: The path to the root directory containing time series files to be predicted.
+        
+        Returns:
+            None
+        """
         pool = Parallel(n_jobs=4)
         pool([delayed(self.eval_file)(root_data_path, file)
               for file in os.listdir(root_data_path)])
 
     def eval_file(self, root_data_path, file):
+        """
+        Processes a test data file to generate time series forecasts across multiple temporal granularities.
+        
+        This method reads an Excel file containing test data, extracts both 'Monthly' and 'Quarterly' 
+        sheets, identifies the presence of exogenous variables, and applies appropriate forecasting 
+        strategies accordingly. Forecasts are generated for each sheet, results are persisted, and 
+        the source file is removed upon completion.
+        
+        The method enables systematic evaluation of forecast models by handling multi-sheet datasets 
+        and automatically selecting between univariate and multivariate forecasting approaches based 
+        on data characteristics.
+        
+        Args:
+            root_data_path (str): The root directory path where the data file is located.
+            file (str): The name of the Excel file to be evaluated. Only files containing 'Test' 
+                        in their name are processed.
+        
+        Returns:
+            None. The method processes the file in-place, persists results via _save_result, 
+            and removes the original file from disk.
+        """
         print(file)
         file_path = os.path.join(root_data_path, file)
         sheet_list = ['Monthly', 'Quarterly']
@@ -227,6 +423,26 @@ class FedotWrapper:
         print(f'File {file} finished and deleted')
 
     def make_meta_forecast(self, df, file):
+        """
+        Generates ensemble-based forecasts for time series data by leveraging pre-trained pipelines 
+        adapted to individual series characteristics.
+        
+        This method evaluates each column in the input dataframe to identify similar reference time series,
+        retrieves a corresponding pre-trained pipeline, and applies fine-tuning to optimize predictions for
+        the specific forecast horizon. By matching each series to the most relevant pipeline through quantile
+        or correlation-based similarity, the method enables accurate multi-series forecasting while reducing
+        computational overhead. Predictions are then combined with original data to produce complete forecasts.
+        
+        Args:
+            df: A dataframe containing time series data where each column represents a separate
+                time series to forecast.
+            file: The file identifier or path used to extract test number information for
+                visualization and tracking purposes.
+        
+        Returns:
+            A dataframe with the same structure as the input dataframe, where each column contains
+            the original time series values extended with forecasted values for the specified horizon.
+        """
         result_df = deepcopy(df)
         for column in df.columns:
             if 'Unnamed' in column:
@@ -285,6 +501,27 @@ class FedotWrapper:
         return result_df
 
     def make_exog_forecast(self, df, file, df_exog):
+        """
+        Generates forecasts for time series data by leveraging exogenous variables as additional predictive features.
+        
+        This method processes each column in the input dataframe and constructs a multimodal forecasting pipeline
+        that combines the primary time series with carefully selected exogenous variables to improve prediction accuracy.
+        By integrating external time series data, the method enhances the model's ability to capture complex temporal
+        patterns and dependencies that influence forecast outcomes. The most relevant exogenous variable is identified
+        through either quantile matching or correlation-based selection to ensure optimal feature utilization.
+        
+        Args:
+            df: DataFrame containing the time series data to forecast, with columns representing
+                individual time series.
+            file: File identifier or name used to extract test number information for tracking
+                and visualization purposes.
+            df_exog: DataFrame containing exogenous variables that will be used as additional
+                features in the forecasting pipeline.
+        
+        Returns:
+            DataFrame with the same structure as the input dataframe, where each column contains
+            the original time series values followed by forecasted values for the specified horizon.
+        """
 
         result_df = deepcopy(df)
         for column in df.columns:
@@ -365,20 +602,56 @@ class FedotWrapper:
         return result_df
 
     def _complete_column_with_preds(self, start_data: pd.Series, forecast: np.ndarray):
-        """ Fill start data with predictions """
+        """
+        Replace the most recent values in the input series with forecasted values to maintain temporal continuity for subsequent prediction steps.
+        
+        This method updates the tail of the historical data with predictions, enabling iterative forecasting where each prediction step uses the previous forecast as part of its input context. This approach is essential for multi-step ahead forecasting where future predictions depend on previously generated forecast values.
+        
+        Args:
+            start_data (pd.Series): Historical time series data whose recent values will be replaced with predictions.
+            forecast (np.ndarray): Array of predicted values to append to the series.
+        
+        Returns:
+            pd.Series: The updated series with the most recent values replaced by the forecast values.
+        """
         horizon = self._get_horizons_to_predict(pd.DataFrame(start_data.values))[0]
         start_data.values[-horizon:] = forecast
         return start_data
 
     @staticmethod
     def _get_test_number(file_name: str) -> int:
-        """ Get the number of current test """
+        """
+        Extract the test dataset identifier from the input file name.
+        
+        This method parses the test file naming convention to retrieve the unique test number,
+        which is essential for organizing and tracking multiple forecasting evaluation datasets
+        during the model validation process.
+        
+        Args:
+            file_name (str): The name of the test input file following the naming pattern 'Test_input_<number>.xlsx'
+        
+        Returns:
+            int: The numeric identifier of the test dataset extracted from the file name
+        """
         number = file_name.split('.xlsx')[0].split('Test_input_')[1]
         # number = file_name.split('.xlsx')[0].split('Test_example')[1]  # for local testing
         return int(number)
 
     def _get_pipeline(self, column_name: str) -> Pipeline:
-        """ Get pipeline with the biggest correlation """
+        """
+        Retrieve the serialized forecasting pipeline model associated with a specific time series column.
+        
+        This method locates and deserializes the pre-trained pipeline configuration that was previously
+        optimized for predicting the given time series, enabling model reuse for inference on new data.
+        
+        Args:
+            column_name (str): The name of the time series column for which to retrieve the corresponding
+                               trained pipeline model.
+        
+        Returns:
+            Pipeline: The deserialized pipeline object configured for forecasting the specified time series,
+                      or None if no matching model is found.
+        """
         pipeline = None
         for file in os.listdir(self.path_to_models_params):
             column_name = column_name.replace('/', '')[:-1]
@@ -390,7 +663,18 @@ class FedotWrapper:
         return pipeline
 
     def _save_result(self, test_number: int, df_list: list):
-        """ Saves full ts with preds in xlsx """
+        """
+        Exports time series predictions to an Excel file organized by sheets for model evaluation and result archival.
+        
+        This method persists forecasting results in a structured format, enabling systematic storage and review of model predictions across multiple time series datasets. Results are organized hierarchically by approach and test type (training vs. test), facilitating easy access and comparison of forecasting outcomes.
+        
+        Args:
+            test_number (int): Identifier for the test run. Use -1 for training results, positive integers for test results.
+            df_list (list): List of tuples where each tuple contains (DataFrame, sheet_name) pairs to be written to separate Excel sheets.
+        
+        Returns:
+            None. Creates an Excel file at the constructed path and prints the save location.
+        """
         result_file_name = f'Test_output_{test_number}.xlsx'
 
         result_path = os.path.join(ROOT_PATH_DATA, 'results', self.approach)
@@ -410,6 +694,33 @@ class FedotWrapper:
 
     def _visualize_preds(self, time_series: np.ndarray, forecast: np.ndarray, horizon: int,
                          test_number: int, column: str):
+        """
+        Visualizes time series predictions and saves the plot to disk.
+        
+        This method creates a visualization comparing historical time series data with 
+        forecasted values to assess prediction accuracy. It plots the historical portion 
+        of the time series and overlays the forecast starting from the last historical 
+        point, enabling visual evaluation of model performance. The resulting plot is 
+        saved to a directory structure organized by approach type and test/train 
+        designation, facilitating systematic storage and review of forecast results 
+        across multiple test cases.
+        
+        Args:
+            time_series: A numpy array containing the complete time series data 
+                including both historical and forecast periods.
+            forecast: A numpy array containing the predicted values for the forecast 
+                horizon.
+            horizon: An integer specifying the number of time steps ahead that were 
+                forecasted.
+            test_number: An integer identifier for the test case. Use -1 to indicate 
+                training data, otherwise use the test case number.
+            column: A string representing the name of the column or feature being 
+                visualized.
+        
+        Returns:
+            None. The method saves the visualization as a PNG file to the appropriate 
+            directory and clears the plot buffer.
+        """
         plt.plot(time_series[:-horizon])
         plt.plot(np.arange(len(time_series) - horizon-1, len(time_series)), [time_series[:-horizon][-1]]+list(forecast))
         plt.grid()
@@ -425,6 +736,25 @@ class FedotWrapper:
         plt.clf()
 
     def return_exog_pipeline(self, df_exog, task):
+        """
+        Constructs and returns an exogenous variable processing pipeline for time series forecasting.
+        
+        This method builds a multi-branch pipeline for handling exogenous time series variables by creating
+        individual processing nodes for each exogenous column, applying lagging transformations to capture
+        temporal dependencies, and combining all branches through ridge regression to integrate exogenous
+        information into the forecasting model.
+        
+        Args:
+            df_exog: DataFrame containing exogenous variables with multiple columns, where each column
+                is processed as a separate pipeline branch to preserve independent feature information.
+            task: The task specification or configuration for the pipeline context.
+        
+        Returns:
+            Pipeline: A configured Pipeline object that processes exogenous variables through individual
+                nodes for each column, applies lagging transformations to encode temporal patterns, and
+                merges all branches using ridge regression to produce integrated exogenous features for
+                time series prediction.
+        """
         pipeline = PipelineBuilder()
         m_i = 0
         for i in range(len(df_exog.columns)):
@@ -435,9 +765,39 @@ class FedotWrapper:
         return pipeline
 
     def is_exogenous_df(self, df: pd.DataFrame):
+        """
+        Extracts exogenous variables from the provided DataFrame to support multi-series forecasting evaluation.
+        
+        This method isolates external features that influence time series predictions but are not part of the target variable, enabling proper metric calculation across multiple forecast scenarios.
+        
+        Args:
+            df: A pandas DataFrame containing both endogenous and exogenous variables.
+        
+        Returns:
+            pd.DataFrame: A DataFrame containing only the exogenous variables extracted from the input.
+        """
         return self.return_exogenous_df(df)
 
     def return_exogenous_df(self, df: pd.DataFrame) -> pd.DataFrame:
+        """
+        Extracts exogenous variables from a DataFrame for time series forecasting evaluation.
+        
+        This method isolates columns representing exogenous variables (those with a prediction 
+        horizon of 0) from the input DataFrame. These variables are essential for accurate 
+        forecast assessment as they represent external factors that influence predictions but 
+        are known at forecast time. Unnamed columns are excluded to ensure clean data for 
+        metric computation.
+        
+        Args:
+            df: A DataFrame containing both endogenous and exogenous variables,
+                where columns represent different variables and rows represent
+                observations.
+        
+        Returns:
+            A DataFrame containing only the exogenous variables (columns with
+            horizon value of 0) from the input DataFrame, excluding any unnamed
+            columns.
+        """
         f_c = self._get_horizons_to_predict(df)
         df_res = pd.DataFrame()
 

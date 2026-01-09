@@ -3,11 +3,24 @@ import numpy as np
 
 def wmsfe(y_true: np.array, y_pred: np.array, features: np.array) -> float:
     """
-    :param y_true: matrix (num_of_series, horizon)
-    :param y_pred: predicted matrix (num_of_series, horizon)
-    :param features: matrix (num_of_series, len_of_series)
-
-    :return wmsfe metrics
+    Compute the Weighted Mean Squared Forecast Error (WMSFE) metric for multi-series time series predictions.
+    
+    This metric normalizes forecast errors by the variance of historical features across the dataset,
+    providing a scale-invariant measure of prediction accuracy that accounts for the inherent variability
+    in each time series. This enables fair comparison of forecast performance across series with different
+    scales and volatility patterns.
+    
+    Args:
+        y_true (np.ndarray): Ground truth values matrix of shape (num_of_series, horizon) containing
+            actual observed values for each series across the forecast horizon.
+        y_pred (np.ndarray): Predicted values matrix of shape (num_of_series, horizon) containing
+            model forecasts for each series across the forecast horizon.
+        features (np.ndarray): Historical feature matrix of shape (num_of_series, len_of_series)
+            used to compute variance scaling factors for normalization.
+    
+    Returns:
+        float: The WMSFE metric value, representing the normalized mean squared error across all
+            series and forecast steps. Lower values indicate better forecast accuracy.
     """
     h = y_true.shape[0]
     K = h * y_true.shape[1]
@@ -19,15 +32,39 @@ def wmsfe(y_true: np.array, y_pred: np.array, features: np.array) -> float:
 
 def score(wmse_arr: np.array) -> float:
     """
-    Final Score metric
-
-    :param wmse_arr: array of wmse values of all datasets
+    Compute final aggregated forecast quality score across multiple time series datasets.
+        
+        Applies a sigmoid-based transformation to individual weighted mean squared errors,
+        then averages the results to produce a normalized performance metric. This approach
+        emphasizes model performance differences while maintaining bounded output suitable
+        for multi-series forecast evaluation.
+        
+        :param wmse_arr: Array of weighted mean squared error values computed for each time series dataset
+        :type wmse_arr: np.array
+        :return: Aggregated forecast quality score normalized across all datasets
+        :rtype: float
     """
     alpha = 12
     return np.sum([(1.8 - 1.6 / (1 + np.exp(-alpha * el))) for el in wmse_arr]) / len(wmse_arr)
 
 
 def test_wmsfe_metric():
+    """
+    Validates the weighted mean squared forecast error metric for multi-series forecasting.
+    
+    This test ensures that the wmsfe function accurately computes the weighted mean squared
+    forecast error across multiple time series, incorporating feature-based weighting to
+    reflect the importance of different dimensions in the prediction task. By verifying
+    the metric against known test data, this test confirms the correctness of the error
+    calculation used for model performance evaluation and comparison.
+    
+    Args:
+        None
+    
+    Returns:
+        None. Asserts that the wmsfe metric computation returns the expected
+        value of approximately 0.0024141677188552198.
+    """
 
     features = np.array([[1, 1, 1],
                         [2, 2, 2],
